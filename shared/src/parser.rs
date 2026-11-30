@@ -17,19 +17,23 @@ use serde_json::Value;
 use serde_json_path::JsonPath;
 use tracing::{debug, error, info};
 
-use crate::{queue, template::template_string, types};
+use crate::{
+	queue::{self, QueueMessage},
+	template::template_string,
+	types::{self},
+};
 
-pub struct MessageParser<T> {
-	queue: Arc<queue::MessageQueue<T>>,
+pub struct MessageParser {
+	queue: Arc<queue::MessageQueue>,
 	conf: types::Queue,
 	parser: Vec<types::Parser>,
 	regexes: HashMap<String, Regex>,
 	jsonpath: HashMap<String, JsonPath>,
 }
 
-impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
+impl MessageParser {
 	pub fn new(
-		queue: Arc<queue::MessageQueue<T>>,
+		queue: Arc<queue::MessageQueue>,
 		conf: types::Queue,
 		parser: Vec<types::Parser>,
 	) -> Self {
@@ -146,7 +150,7 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 
 			loop {
 				let q_msg = match me.queue.pull(max_time) {
-					Some(m) => m.into().trim().to_string(),
+					Some(m) => m,
 					None => {
 						info!(message="queue empty", waited=%max_time.as_secs_f32());
 						continue;
@@ -155,10 +159,10 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 
 				// Parse and return Structured JSON-String
 				let msgs = me.parse_message(&q_msg);
-				debug!(message="processed message", original=%q_msg);
+				debug!(message="processed message", original=%q_msg.message);
 				info!(
 					message = "processed messages",
-					size = q_msg.len(),
+					size = q_msg.message.len(),
 					messages = msgs.len()
 				);
 
@@ -171,7 +175,7 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 									info!(message="enqueued message for otlp endpoint", endpoint=%otlp.endpoint, port=%otlp.port, service=%otlp.service)
 								}
 								Err(e) => {
-									me.queue.push_front(String::from(msg.as_str()).into());
+									me.queue.push_front(QueueMessage::from_string(&msg));
 									error!(message="failed to enqueue message for otlp endpoint", endpoint=%otlp.endpoint, port=%otlp.port, service=%otlp.service, for_msgs=%otlp.for_message, error=%e)
 								}
 							}
@@ -288,18 +292,18 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 	///
 	/// # Arguments
 	///
-	/// * `raw` - The raw message as a string to parse
+	/// * `msg` - The message from the Input-Queue with the raw message and optional additional values
 	///
 	/// # Results
 	///
 	/// Returns the either the parsed or the raw message as a list
-	fn parse_message(&self, raw: &String) -> Vec<String> {
+	fn parse_message(&self, msg: &QueueMessage) -> Vec<String> {
 		let parser = self.parser.iter().find_map(|parser| {
 			self.regexes
 				.get(&parser.matcher)
-				.and_then(|re| if re.is_match(raw) { Some(parser) } else { None })
+				.and_then(|re| if re.is_match(&msg.message) { Some(parser) } else { None })
 		});
-		self.apply_parser(raw, parser)
+		self.apply_parser(msg, parser)
 	}
 
 	/// Finds a parser by its name
@@ -321,7 +325,8 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 	}
 
 	/// Tries to apply a parser to a message and returns all parsed messages as a list of JSON-serialized messages
-	fn apply_parser(&self, raw: &String, parser: Option<&types::Parser>) -> Vec<String> {
+	fn apply_parser(&self, msg: &QueueMessage, parser: Option<&types::Parser>) -> Vec<String> {
+		let raw = &msg.message;
 		match parser {
 			Some(parser) => {
 				debug!(message="parser", parser=%parser.name, matcher=%parser.matcher, kind=%parser.kind, settings=%parser.settings);
@@ -332,7 +337,7 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 							types::ParserSettings::Regex(s) => self.regexes.get(&s),
 							_ => None,
 						};
-						re.map(|re| self.parse_regex_message(&parser.mapping, raw, re))
+						re.map(|re| self.parse_regex_message(&parser.mapping, msg, re))
 							.unwrap_or_else(|| vec![raw.to_owned()])
 					}
 
@@ -342,7 +347,7 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 							_ => self.jsonpath.get("$"),
 						};
 						jpath
-							.map(|jpath| self.parse_json_message(&parser.mapping, raw, jpath))
+							.map(|jpath| self.parse_json_message(&parser.mapping, msg, jpath))
 							.unwrap_or_else(|| vec![raw.to_owned()])
 					}
 
@@ -391,11 +396,11 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 	fn parse_regex_message(
 		&self,
 		mapping: &[types::FieldMapping],
-		raw: &str,
+		msg: &QueueMessage,
 		re: &Regex,
 	) -> Vec<String> {
 		let mut results: HashMap<String, String> = HashMap::new();
-		for capture in re.captures_iter(raw) {
+		for capture in re.captures_iter(&msg.message) {
 			for fld in mapping {
 				let mut val: String = String::new();
 				if !fld.source.is_empty() {
@@ -413,7 +418,10 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 				if !fld.parser.is_empty() && !val.is_empty() {
 					return match self
 						.parser_by_name(fld.parser.as_str())
-						.map(|p| self.apply_parser(&val, Some(p)))
+						.map(|p| {
+							let qm = QueueMessage::with_data(&val, &msg.metadata);
+							self.apply_parser(&qm, Some(p))
+						})
 					{
 						Ok(s) => s,
 						Err(e) => {
@@ -454,20 +462,20 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 	fn parse_json_message(
 		&self,
 		mapping: &[types::FieldMapping],
-		raw: &str,
+		msg: &QueueMessage,
 		jpath: &JsonPath,
 	) -> Vec<String> {
 		// See https://docs.rs/serde_json_path/latest/serde_json_path/
 		// Test: https://serdejsonpath.live/
-		let json_root: Value = serde_json::from_str(raw).unwrap_or_else(|e| {
-			error!(message="json parsing error", json=%raw, error=%e);
+		let json_root: Value = serde_json::from_str(&msg.message).unwrap_or_else(|e| {
+			error!(message="json parsing error", json=%msg.message, error=%e);
 			Value::Null
 		});
 
 		jpath
 			.query(&json_root)
 			.iter()
-			.map(|obj| self.parse_json_string(mapping, Arc::new((**obj).clone())))
+			.map(|obj| self.parse_json_string(mapping, Arc::new((**obj).clone()), &msg.metadata))
 			.collect()
 	}
 
@@ -477,21 +485,34 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 	///
 	/// * `mapping` - All FieldMappings from the Configuration
 	/// * `json` - The JSON-Value to apply the mapping to
+	/// * `metadata` - The JSON-Value to apply the mapping after the `json` value
 	///
 	/// # Returns
 	///
 	/// A JSON serialized string with all the fields and values as defined in the `mapping` Configuration
-	fn parse_json_string(&self, mapping: &[types::FieldMapping], json: Arc<Value>) -> String {
+	fn parse_json_string(
+		&self,
+		mapping: &[types::FieldMapping],
+		json: Arc<Value>,
+		metadata: &Value,
+	) -> String {
 		let mut results: HashMap<String, String> = HashMap::new();
 		for fld in mapping {
 			let mut val: String = String::new();
 			if !fld.source.is_empty() {
 				// If the source field nale starts with a / a JsonPointer is given,
 				// Otherwise a direct field name
-				let field_val = match fld.source.get(0..1) {
+				let mut field_val = match fld.source.get(0..1) {
 					Some("/") => json.pointer(&fld.source).unwrap_or_default(),
 					_ => &json[&fld.source],
 				};
+				// If no value was found in the message, check the metadata for a match
+				if field_val.is_null() {
+					field_val = match fld.source.get(0..1) {
+						Some("/") => metadata.pointer(&fld.source).unwrap_or_default(),
+						_ => &metadata[&fld.source],
+					};
+				}
 
 				// Extract the JsonValue form the field
 				val = match field_val {
@@ -515,7 +536,10 @@ impl<T: Send + 'static + Into<String> + From<String>> MessageParser<T> {
 			if !fld.parser.is_empty() && !val.is_empty() {
 				return match self
 					.parser_by_name(fld.parser.as_str())
-					.map(|p| self.apply_parser(&val, Some(p)))
+					.map(|p| {
+						let qm = QueueMessage::with_data(&val, metadata);
+						self.apply_parser(&qm, Some(p))
+					})
 				{
 					Ok(s) => s.join(""),
 					Err(e) => {
@@ -647,12 +671,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_empty() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp0\":\"foobar\" } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp0\":\"foobar\" } }");
 		let jpath = JsonPath::parse("$.result").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -663,12 +686,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_simple() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp1\":\"foobar\" } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp1\":\"foobar\" } }");
 		let jpath = JsonPath::parse("$.result").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -679,12 +701,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_multiple() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from(
+		let message = QueueMessage::from_string(
 			"{ \"result\": [ { \"grp1\":\"foobar1\" }, { \"grp1\":\"foobar2\" }, { \"grp1\":\"foobar3\" } ] }",
 		);
 		let jpath = JsonPath::parse("$.result.*").unwrap();
@@ -704,12 +725,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_pointer() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp1\":\"foobar\" } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp1\":\"foobar\" } }");
 		let jpath = JsonPath::parse("$").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -720,12 +740,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_parser() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp4\":{\"grp5\":{\"grp2\":\"foobar\"}} } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp4\":{\"grp5\":{\"grp2\":\"foobar\"}} } }");
 		let jpath = JsonPath::parse("$.result").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -737,12 +756,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_parser_override() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp4\":{\"grp5\":{\"grp1\":\"foobar\"}} } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp4\":{\"grp5\":{\"grp1\":\"foobar\"}} } }");
 		let jpath = JsonPath::parse("$.result").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -753,12 +771,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_static() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp\":{\"grp\":{\"grp\":\"foobar\"}} } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp\":{\"grp\":{\"grp\":\"foobar\"}} } }");
 		let jpath = JsonPath::parse("$.result").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -771,12 +788,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_json_string_static_response() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("{ \"result\": { \"grp\":{\"grp\":{\"grp\":\"foobar\"}} } }");
+		let message = QueueMessage::from_string("{ \"result\": { \"grp\":{\"grp\":{\"grp\":\"foobar\"}} } }");
 		let jpath = JsonPath::parse("$.result").unwrap();
 
 		let res = parser.parse_json_message(&mapping, &message, &jpath);
@@ -787,12 +803,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_regex_message_empty() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("");
+		let message = QueueMessage::from_string("");
 		let re = Regex::new(r"^grp1=(?<grp1>\w+) grp2=(?<grp2>\w+) grp3=(?<grp3>\w+)").unwrap();
 
 		let res = parser.parse_regex_message(&mapping, &message, &re);
@@ -801,12 +816,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_regex_message_named() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("grp1=foobar1 grp2=foobar2 grp3=foobar3");
+		let message = QueueMessage::from_string("grp1=foobar1 grp2=foobar2 grp3=foobar3");
 		let re = Regex::new(r"^grp1=(?<grp1>\w+) grp2=(?<grp2>\w+) grp3=(?<grp3>\w+)").unwrap();
 
 		let res = parser.parse_regex_message(&mapping, &message, &re);
@@ -820,12 +834,11 @@ mod tests {
 
 	#[test]
 	fn test_parse_regex_message_indexed() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		let parser =
-			MessageParser::<String>::new(queue.clone(), types::Queue::default(), get_parser());
+		let queue = Arc::new(MessageQueue::new());
+		let parser = MessageParser::new(queue.clone(), types::Queue::default(), get_parser());
 		let mapping = prepare_field_mapping();
 
-		let message = String::from("grp1=foobar1 grp2=foobar2 grp3=foobar3");
+		let message = QueueMessage::from_string("grp1=foobar1 grp2=foobar2 grp3=foobar3");
 		let re = Regex::new(r"^grp1=(\w+) grp2=(\w+) grp3=(\w+)").unwrap();
 
 		let res = parser.parse_regex_message(&mapping, &message, &re);

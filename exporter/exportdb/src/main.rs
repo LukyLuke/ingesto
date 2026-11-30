@@ -2,7 +2,7 @@ pub mod config;
 pub mod db;
 pub mod types;
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use futures::executor::block_on;
 use regex::Regex;
 use shared::{
@@ -37,7 +37,7 @@ fn main() {
 	};
 
 	info!(message="starting", name=%conf.name);
-	let queue = Arc::new(MessageQueue::<String>::new());
+	let queue = Arc::new(MessageQueue::new());
 	start_exporter(conf.clone(), queue.clone());
 
 	let c = Arc::new(conf.listener.clone());
@@ -53,7 +53,7 @@ fn main() {
 ///
 /// * `conf` - Database configuration
 /// * `queue` - Queue to fetch messages from
-fn start_exporter(conf: Arc<types::DbConf>, queue: Arc<MessageQueue<String>>) {
+fn start_exporter(conf: Arc<types::DbConf>, queue: Arc<MessageQueue>) {
 	thread::spawn(move || {
 		let max_time = Duration::from_secs_f32(conf.queue.max_seconds as f32);
 		let max_messages = conf.queue.max_messages;
@@ -89,13 +89,13 @@ fn start_exporter(conf: Arc<types::DbConf>, queue: Arc<MessageQueue<String>>) {
 ///
 /// An empty Ok Result or an Error with a string identifying what went wrong
 fn process_queue<DB: db::DbAccess + 'static>(
-	queue: Arc<MessageQueue<String>>,
+	queue: Arc<MessageQueue>,
 	max_time: Duration,
 	_max_messages: u16,
 	db: Arc<DB>,
 ) -> Result<()> {
 	let msg = match queue.pull(max_time) {
-		Some(m) => m.to_owned().trim().to_string(),
+		Some(m) => m.message,
 		None => {
 			info!(message="queue empty", waited=%max_time.as_secs_f32());
 			return Ok(());
@@ -181,7 +181,10 @@ fn find_matching_table_config(tables: &[types::DbTable], msg: &str) -> Result<ty
 mod test {
 	use super::*;
 	use crate::{db::DbAccess, types::DbTable};
-	use shared::types::{DbField, DbValue};
+	use shared::{
+		queue::QueueMessage,
+		types::{DbField, DbValue},
+	};
 
 	struct DbTest {
 		pub tables: Vec<DbTable>,
@@ -264,7 +267,7 @@ mod test {
 
 	#[test]
 	fn test_process_queue_no_messages() {
-		let queue = Arc::new(MessageQueue::<String>::new());
+		let queue = Arc::new(MessageQueue::new());
 		let testdb = Arc::new(DbTest::new(Vec::new()));
 
 		let res = process_queue(queue, Duration::from_millis(1), 0, testdb);
@@ -273,8 +276,9 @@ mod test {
 
 	#[test]
 	fn test_process_queue_message() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		queue.push(String::from("{\"match\":\"first\",\"foo1\":\"bar1\",\"foo2\":\"bar2\",\"int1\":666,\"float1\":666.666,\"bool1\":true}"));
+		let queue = Arc::new(MessageQueue::new());
+		let data = String::from("{\"match\":\"first\",\"foo1\":\"bar1\",\"foo2\":\"bar2\",\"int1\":666,\"float1\":666.666,\"bool1\":true}");
+		queue.push(QueueMessage::from_string(&data));
 		let testdb = Arc::new(DbTest::new(vec![
 			(
 				String::from("db_foo1"),
@@ -295,8 +299,9 @@ mod test {
 
 	#[test]
 	fn test_process_queue_no_match() {
-		let queue = Arc::new(MessageQueue::<String>::new());
-		queue.push(String::from("{\"foo1\":\"bar1\",\"foo2\":\"bar2\"}"));
+		let queue = Arc::new(MessageQueue::new());
+		let data = String::from("{\"foo1\":\"bar1\",\"foo2\":\"bar2\"}");
+		queue.push(QueueMessage::from_string(&data));
 		let testdb = Arc::new(DbTest::new(vec![
 			(
 				String::from("db_foo1"),

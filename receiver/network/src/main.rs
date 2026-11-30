@@ -2,7 +2,12 @@ pub mod config;
 pub mod types;
 
 use anyhow::Context;
-use shared::{self, init_logging, parser::MessageParser, queue::MessageQueue, usage};
+use shared::{
+	self, init_logging,
+	parser::MessageParser,
+	queue::{MessageQueue, QueueMessage},
+	usage,
+};
 use std::{
 	io::Read,
 	net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket},
@@ -35,8 +40,8 @@ fn main() {
 	};
 
 	info!(message="starting", name=%conf.name);
-	let queue = Arc::new(MessageQueue::<String>::new());
-	let parser = Arc::new(MessageParser::<String>::new(
+	let queue = Arc::new(MessageQueue::new());
+	let parser = Arc::new(MessageParser::new(
 		queue.clone(),
 		conf.queue.clone(),
 		conf.parser.clone(),
@@ -56,7 +61,7 @@ fn main() {
 
 fn start_udp_listener(
 	conf: &types::Server,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	let socket = UdpSocket::bind(conf.get_address())
 		.with_context(|| format!("binding to {}", conf.get_address()))?;
@@ -67,13 +72,13 @@ fn start_udp_listener(
 		let (b_recv, src_addr) = socket.recv_from(&mut buffer)?;
 		let data = String::from_utf8_lossy(&buffer[..b_recv]);
 		debug!(message="data received", src_addr=%src_addr, size=b_recv, data=%data);
-		queue.push(data.into_owned());
+		queue.push(QueueMessage::from_string(data.as_ref()));
 	}
 }
 
 fn start_tcp_listener(
 	conf: &types::Server,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	let socket = TcpListener::bind(conf.get_address())
 		.with_context(|| format!("binding to {}", conf.get_address()))?;
@@ -99,7 +104,7 @@ fn start_tcp_listener(
 				};
 				let data = String::from_utf8_lossy(&buffer[..b_recv]);
 				debug!(message="data received", src_addr=%src_addr, size=b_recv, data=%data);
-				queue.push(data.into_owned());
+				queue.push(QueueMessage::from_string(data.as_ref()));
 			}
 			Err(e) => error!("failed to establish a connection: {}", e),
 		};

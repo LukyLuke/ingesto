@@ -3,7 +3,7 @@ use std::fmt;
 use std::fmt::Display;
 
 use serde::{Deserialize, Serialize};
-use shared::types::{ConfStruct, ConfType, leak_str};
+use shared::types::{leak_str, ConfStruct, ConfType};
 use shared::types::{Parser, Queue};
 
 // Default-Wrapper Functions for Serde::Deserialize

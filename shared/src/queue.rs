@@ -2,12 +2,46 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-pub struct MessageQueue<T> {
-	m: Mutex<VecDeque<T>>,
+use serde_json::Value;
+
+#[derive(Debug, Clone)]
+pub struct QueueMessage {
+	// The Message to parse and process
+	pub message: String,
+
+	// Metadata
+	pub metadata: Value,
+}
+impl QueueMessage {
+	pub fn from_string(message: &str) -> Self {
+		Self {
+			message: message.to_owned(),
+			metadata: Value::Null,
+		}
+	}
+
+	pub fn with_data(message: &str, data: &Value) -> Self {
+		Self {
+			message: message.to_owned(),
+			metadata: data.clone(),
+		}
+	}
+}
+impl Default for QueueMessage {
+	fn default() -> QueueMessage {
+		QueueMessage {
+			message: "".to_string(),
+			metadata: Value::Null,
+		}
+	}
+}
+
+pub struct MessageQueue {
+	m: Mutex<VecDeque<QueueMessage>>,
 	cv: Condvar,
 }
 
-impl<T: Into<String>> MessageQueue<T> {
+impl MessageQueue {
 	pub fn new() -> Self {
 		Self {
 			m: Mutex::new(VecDeque::new()),
@@ -16,32 +50,29 @@ impl<T: Into<String>> MessageQueue<T> {
 	}
 }
 
-impl<T: Into<String>> Default for MessageQueue<T> {
+impl Default for MessageQueue {
 	fn default() -> Self {
 		Self::new()
 	}
 }
 
-impl<T: Into<String>> MessageQueue<T> {
-	pub fn push(&self, val: T)
-	where
-		T: Clone + Into<String>,
-	{
-		let s = val.clone().into();
-		if !s.is_empty() {
+impl MessageQueue {
+	pub fn push(&self, val: QueueMessage) {
+		let s = val.clone();
+		if !s.message.is_empty() {
 			let mut guard = self.m.lock().unwrap();
 			guard.push_back(val);
 			self.cv.notify_one();
 		}
 	}
 
-	pub fn push_front(&self, val: T) {
+	pub fn push_front(&self, val: QueueMessage) {
 		let mut guard = self.m.lock().unwrap();
 		guard.push_front(val);
 		self.cv.notify_one();
 	}
 
-	pub fn pull(&self, timeout: Duration) -> Option<T> {
+	pub fn pull(&self, timeout: Duration) -> Option<QueueMessage> {
 		let (mut guard, _res) = self
 			.cv
 			.wait_timeout_while(self.m.lock().unwrap(), timeout, |queue| queue.is_empty())
@@ -49,14 +80,14 @@ impl<T: Into<String>> MessageQueue<T> {
 		guard.pop_front()
 	}
 
-	pub fn pull_num(&self, num: usize) -> Vec<T> {
+	pub fn pull_num(&self, num: usize) -> Vec<QueueMessage> {
 		let mut guard = self
 			.cv
 			.wait_while(self.m.lock().unwrap(), |queue| queue.is_empty())
 			.unwrap();
 
 		let max = if num == 0 { guard.len() } else { num };
-		let mut values: Vec<T> = Vec::new();
+		let mut values: Vec<QueueMessage> = Vec::new();
 		while let Some(val) = guard.pop_front() {
 			values.push(val);
 			if values.len() >= max {
@@ -66,7 +97,7 @@ impl<T: Into<String>> MessageQueue<T> {
 		values
 	}
 
-	pub fn pull_all(&self) -> Vec<T> {
+	pub fn pull_all(&self) -> Vec<QueueMessage> {
 		self.pull_num(0)
 	}
 
