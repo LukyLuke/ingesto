@@ -6,7 +6,7 @@ use serde_json::Value;
 use shared::{
 	self, init_logging,
 	parser::MessageParser,
-	queue::MessageQueue,
+	queue::{MessageQueue, QueueMessage},
 	receiver::start_otel_listener,
 	reqwest::call_api,
 	types::{Authentication, Endpoint},
@@ -38,11 +38,11 @@ fn main() {
 	info!(message="starting", name=%conf.name);
 
 	// The input-queue holds the received messages, the output-queue the answers of the APIs
-	let input = Arc::new(MessageQueue::<String>::new());
-	let output = Arc::new(MessageQueue::<String>::new());
+	let input = Arc::new(MessageQueue::new());
+	let output = Arc::new(MessageQueue::new());
 
 	// Forwards everything from the output-queue to the OpenTelemetry Log-Receiver
-	let parser = Arc::new(MessageParser::<String>::new(
+	let parser = Arc::new(MessageParser::new(
 		output.clone(),
 		conf.queue.clone(),
 		conf.parser.clone(),
@@ -79,8 +79,8 @@ fn main() {
 fn start_processor(
 	conf: Arc<Vec<Endpoint>>,
 	max_time: Duration,
-	input: Arc<MessageQueue<String>>,
-	output: Arc<MessageQueue<String>>,
+	input: Arc<MessageQueue>,
+	output: Arc<MessageQueue>,
 ) -> anyhow::Result<()> {
 	// Prepare Body and Url Template-Cache
 	for c in conf.iter() {
@@ -92,17 +92,18 @@ fn start_processor(
 
 	thread::spawn(move || -> anyhow::Result<()> {
 		loop {
-			let msg = match input.pull(max_time) {
-				Some(m) => m.trim().to_string(),
+			let q_msg = match input.pull(max_time) {
+				Some(m) => m,
 				None => {
 					info!(message="queue empty", waited=%max_time.as_secs_f32());
 					continue;
 				}
 			};
 
-			debug!(message="processing message", msg=%msg);
-			let json: Arc<Value> =
-				Arc::new(serde_json::from_str(&msg).context("message is not a valid json")?);
+			debug!(message="processing message", msg=%q_msg.message);
+			let json: Arc<Value> = Arc::new(
+				serde_json::from_str(&q_msg.message).context("message is not a valid json")?,
+			);
 			let conf_t = Arc::clone(&conf);
 			let output_t = Arc::clone(&output);
 			thread::spawn(move || {
@@ -128,6 +129,6 @@ fn call_api_internal(req: RequestBuilder) -> Result<Response, reqwest::Error> {
 	req.send()
 }
 
-fn queue_message_internal(data: String, queue: Arc<MessageQueue<String>>) {
-	queue.push(data);
+fn queue_message_internal(data: String, meta: &Value, queue: Arc<MessageQueue>) {
+	queue.push(QueueMessage::with_data(&data, meta));
 }

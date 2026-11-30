@@ -8,15 +8,16 @@ use opentelemetry_proto::tonic::common::v1::any_value::Value::{
 	StringValueStrindex,
 };
 use prost::Message;
-use serde_json::{Map, json};
+use serde_json::{json, Map};
 use tiny_http::{Header, Request, Response, Server, StatusCode};
 use tracing::{debug, error, info};
 
+use crate::queue::QueueMessage;
 use crate::{queue::MessageQueue, types::OtelReceiver};
 
 pub fn start_otel_listener(
 	conf: Arc<OtelReceiver>,
-	queue: Arc<MessageQueue<String>>,
+	queue: Arc<MessageQueue>,
 ) -> anyhow::Result<()> {
 	let server = match Server::http(conf.get_address()) {
 		Ok(server) => server,
@@ -33,7 +34,7 @@ pub fn start_otel_listener(
 	Ok(())
 }
 
-fn handle_request(mut req: Request, conf: Arc<OtelReceiver>, queue: Arc<MessageQueue<String>>) {
+fn handle_request(mut req: Request, conf: Arc<OtelReceiver>, queue: Arc<MessageQueue>) {
 	let url = req.url().to_string();
 	let method = req.method().to_string();
 
@@ -75,7 +76,7 @@ fn handle_request(mut req: Request, conf: Arc<OtelReceiver>, queue: Arc<MessageQ
 			.filter_map(|val| {
 				match serde_json::to_string(&val) {
 					Ok(jstr) => {
-						queue.push(jstr.clone());
+						queue.push(QueueMessage::from_string(&jstr));
 						debug!(message="log received", log=%jstr);
 						Ok(())
 					}

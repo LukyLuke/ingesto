@@ -12,10 +12,10 @@ static MAX_PAGING_REQUESTS: u16 = 1024;
 
 pub fn call_api(
 	conf: &types::Endpoint,
-	data: Option<Arc<Value>>,
-	queue: Arc<queue::MessageQueue<String>>,
+	request_data: Option<Arc<Value>>,
+	queue: Arc<queue::MessageQueue>,
 	send_reqwest: impl Fn(RequestBuilder) -> Result<Response, reqwest::Error>,
-	queue_message: impl Fn(String, Arc<queue::MessageQueue<String>>),
+	queue_message: impl Fn(String, &Value, Arc<queue::MessageQueue>),
 ) -> anyhow::Result<()> {
 	let mut response = Arc::new(json!({}));
 	let mut paging = true;
@@ -26,9 +26,11 @@ pub fn call_api(
 		// First apply the data, after the last response
 		let mut uri = String::from(conf.uri.as_str());
 		let mut send_body = String::from(&conf.body.as_deref().unwrap_or_default().to_owned());
-		if let Some(d) = &data {
-			uri = template::template_string(&uri, Arc::clone(d));
-			send_body = template::template_string(&send_body, Arc::clone(d));
+		let mut queue_data = Arc::new(Value::Null);
+		if let Some(data) = &request_data {
+			queue_data = data.clone();
+			uri = template::template_string(&uri, data.clone());
+			send_body = template::template_string(&send_body, data.clone());
 		}
 		uri = template::template_string(&uri, Arc::clone(&response));
 		send_body = template::template_string(&send_body, Arc::clone(&response));
@@ -103,7 +105,7 @@ pub fn call_api(
 		}
 
 		debug!(message = "data received", data = body.to_owned());
-		queue_message(body.to_owned(), queue.clone());
+		queue_message(body.to_owned(), &queue_data, queue.clone());
 
 		// Check for paging
 		if let Some(pg) = conf.paging.as_ref() {
@@ -159,7 +161,7 @@ pub mod test {
 				max_pages: 2,
 			}),
 		};
-		let queue = Arc::new(queue::MessageQueue::<String>::new());
+		let queue = Arc::new(queue::MessageQueue::new());
 		template::template_string_parse(&conf.uri, &conf.uri);
 		template::template_string_parse(
 			&conf.body.as_deref().unwrap_or_default().to_owned(),
@@ -179,9 +181,9 @@ pub mod test {
 		assert_eq!(queue.size(), 2);
 
 		let r1 = queue.pull(Duration::from_secs_f32(1.0)).unwrap_or_default();
-		let j1: Value = serde_json::from_str(r1.to_owned().as_str()).unwrap_or_default();
+		let j1: Value = serde_json::from_str(r1.message.to_owned().as_str()).unwrap_or_default();
 		let r2 = queue.pull(Duration::from_secs_f32(1.0)).unwrap_or_default();
-		let j2: Value = serde_json::from_str(r2.to_owned().as_str()).unwrap_or_default();
+		let j2: Value = serde_json::from_str(r2.message.to_owned().as_str()).unwrap_or_default();
 
 		// Check the URLs from the two requests (paging and cursor replaced correctly)
 		assert_eq!(j1["uri"], "http://127.0.0.1/polling/?cursor=&page=");
@@ -207,7 +209,7 @@ pub mod test {
 				max_pages: 2,
 			}),
 		};
-		let queue = Arc::new(queue::MessageQueue::<String>::new());
+		let queue = Arc::new(queue::MessageQueue::new());
 		template::template_string_parse(&conf.uri, &conf.uri);
 		template::template_string_parse(
 			&conf.body.as_deref().unwrap_or_default().to_owned(),
@@ -228,7 +230,7 @@ pub mod test {
 
 		// Check for no error in case of no json string
 		let r1 = queue.pull(Duration::from_secs_f32(1.0)).unwrap_or_default();
-		assert_eq!(r1, "http://127.0.0.1/polling/?cursor=&page=");
+		assert_eq!(r1.message, "http://127.0.0.1/polling/?cursor=&page=");
 	}
 
 	fn call_api_internal(reqb: RequestBuilder) -> Result<Response, reqwest::Error> {
@@ -266,7 +268,7 @@ pub mod test {
 		Ok(Response::from(resp))
 	}
 
-	fn queue_message_internal(data: String, queue: Arc<queue::MessageQueue<String>>) {
-		queue.push(data);
+	fn queue_message_internal(data: String, meta: &Value, queue: Arc<queue::MessageQueue>) {
+		queue.push(queue::QueueMessage::with_data(&data, &meta));
 	}
 }

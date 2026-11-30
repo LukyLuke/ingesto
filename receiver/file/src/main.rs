@@ -3,11 +3,16 @@ pub mod types;
 
 use anyhow::Context;
 use notify::{self, Event, RecursiveMode, Result, Watcher};
-use shared::{self, init_logging, parser::MessageParser, queue::MessageQueue, usage};
+use shared::{
+	self, init_logging,
+	parser::MessageParser,
+	queue::{MessageQueue, QueueMessage},
+	usage,
+};
 use std::{
-	fs::{self, File, metadata},
+	fs::{self, metadata, File},
 	io::{BufRead, BufReader, Seek, SeekFrom},
-	sync::{Arc, mpsc},
+	sync::{mpsc, Arc},
 	time::Duration,
 };
 use tracing::{debug, error, info};
@@ -33,8 +38,8 @@ fn main() {
 	};
 
 	info!(message="starting", name=%conf.name);
-	let queue = Arc::new(MessageQueue::<String>::new());
-	let parser = Arc::new(MessageParser::<String>::new(
+	let queue = Arc::new(MessageQueue::new());
+	let parser = Arc::new(MessageParser::new(
 		queue.clone(),
 		conf.queue.clone(),
 		conf.parser.clone(),
@@ -54,7 +59,7 @@ fn main() {
 
 fn start_follow_listener(
 	conf: &types::File,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	// open the file and set the position to the end of the file
 	let mut file = File::open(&conf.path)?;
@@ -80,7 +85,7 @@ fn start_follow_listener(
 				for line in reader.lines() {
 					let data = line?;
 					debug!(message="data received", data=%data);
-					queue.push(data);
+					queue.push(QueueMessage::from_string(&data));
 				}
 			}
 			Err(e) => {
@@ -94,7 +99,7 @@ fn start_follow_listener(
 
 fn start_full_listener(
 	conf: &types::File,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	let interval = Duration::from_secs_f32(conf.interval);
 	info!(message="listener started", file=conf.path.to_str(), interval=%conf.interval);
@@ -103,7 +108,7 @@ fn start_full_listener(
 			.with_context(|| format!("reading file {}", conf.path.display()))?;
 		for line in content.lines() {
 			debug!(message="data received", data=%line);
-			queue.push(line.to_string());
+			queue.push(QueueMessage::from_string(line));
 		}
 		std::thread::sleep(interval);
 	}

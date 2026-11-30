@@ -6,9 +6,13 @@ use std::{str::FromStr, sync::Arc, thread};
 use chrono::{Duration, Utc};
 use cron::Schedule;
 use reqwest::blocking::{RequestBuilder, Response};
+use serde_json::Value;
 use shared::{
-	self, init_logging, parser::MessageParser, queue::MessageQueue, reqwest::call_api,
-	types::Endpoint, types::Authentication, usage,
+	self, init_logging, usage,
+	parser::MessageParser,
+	queue::{MessageQueue, QueueMessage},
+	reqwest::call_api,
+	types::{Authentication, Endpoint},
 };
 use tracing::{debug, error, info};
 
@@ -33,8 +37,8 @@ fn main() {
 	};
 
 	info!(message="starting", name=%conf.name);
-	let queue = Arc::new(MessageQueue::<String>::new());
-	let parser = Arc::new(MessageParser::<String>::new(
+	let queue = Arc::new(MessageQueue::new());
+	let parser = Arc::new(MessageParser::new(
 		queue.clone(),
 		conf.queue.clone(),
 		conf.parser.clone(),
@@ -51,7 +55,7 @@ fn main() {
 fn run_scheduler(
 	conf: Arc<Vec<Endpoint>>,
 	cron_expr: &str,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	let schedule = Schedule::from_str(cron_expr)?;
 	info!(message="scheduler started", cron=%cron_expr);
@@ -100,6 +104,6 @@ fn call_api_internal(req: RequestBuilder) -> Result<Response, reqwest::Error> {
 	req.send()
 }
 
-fn queue_message_internal(data: String, queue: Arc<shared::queue::MessageQueue<String>>) {
-	queue.push(data);
+fn queue_message_internal(data: String, meta: &Value, queue: Arc<shared::queue::MessageQueue>) {
+	queue.push(QueueMessage::with_data(&data, meta));
 }

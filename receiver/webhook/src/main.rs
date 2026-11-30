@@ -2,7 +2,12 @@ pub mod config;
 pub mod types;
 
 use anyhow::anyhow;
-use shared::{self, init_logging, parser::MessageParser, queue::MessageQueue, usage};
+use shared::{
+	self, init_logging,
+	parser::MessageParser,
+	queue::{MessageQueue, QueueMessage},
+	usage,
+};
 use std::{sync::Arc, thread};
 use tiny_http::{self, Request, Response, Server, StatusCode};
 use tracing::{debug, error, info};
@@ -28,8 +33,8 @@ fn main() {
 	};
 
 	info!(message="starting", name=%conf.name);
-	let queue = Arc::new(MessageQueue::<String>::new());
-	let parser = Arc::new(MessageParser::<String>::new(
+	let queue = Arc::new(MessageQueue::new());
+	let parser = Arc::new(MessageParser::new(
 		queue.clone(),
 		conf.queue.clone(),
 		conf.parser.clone(),
@@ -44,7 +49,7 @@ fn main() {
 
 fn webhook_listener(
 	conf: Arc<types::Webhook>,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	let server = match Server::http(conf.listen.get_address()) {
 		Ok(server) => server,
@@ -69,7 +74,7 @@ fn webhook_listener(
 fn handle_request(
 	mut req: Request,
 	conf: Arc<types::Webhook>,
-	queue: Arc<shared::queue::MessageQueue<String>>,
+	queue: Arc<shared::queue::MessageQueue>,
 ) -> anyhow::Result<()> {
 	// As first get the configured route
 	let url = req.url().to_string();
@@ -129,7 +134,7 @@ fn handle_request(
 		req.remote_addr().unwrap().to_string()
 	};
 	debug!(message="data received", src_addr=%src_addr, size=body.len(), data=%body);
-	queue.push(body);
+	queue.push(QueueMessage::from_string(&body));
 
 	// Just a default response
 	let mut ok = Response::from_string("processed");
@@ -156,7 +161,7 @@ mod test {
 			queue: shared::types::Queue::default(),
 			parser: vec![],
 		});
-		let queue = Arc::new(shared::queue::MessageQueue::<String>::new());
+		let queue = Arc::new(shared::queue::MessageQueue::new());
 		let req = TestRequest::new().with_body("foo bar");
 
 		let res = handle_request(req.into(), conf, queue.clone());
@@ -183,7 +188,7 @@ mod test {
 			queue: shared::types::Queue::default(),
 			parser: vec![],
 		});
-		let queue = Arc::new(shared::queue::MessageQueue::<String>::new());
+		let queue = Arc::new(shared::queue::MessageQueue::new());
 		let req = TestRequest::new().with_body("foo bar");
 
 		let res = handle_request(req.into(), conf, queue.clone());
@@ -210,7 +215,7 @@ mod test {
 			queue: shared::types::Queue::default(),
 			parser: vec![],
 		});
-		let queue = Arc::new(shared::queue::MessageQueue::<String>::new());
+		let queue = Arc::new(shared::queue::MessageQueue::new());
 		let req = TestRequest::new()
 			.with_body("foo bar")
 			.with_path("/test")
@@ -237,7 +242,7 @@ mod test {
 			queue: shared::types::Queue::default(),
 			parser: vec![],
 		});
-		let queue = Arc::new(shared::queue::MessageQueue::<String>::new());
+		let queue = Arc::new(shared::queue::MessageQueue::new());
 		let req = TestRequest::new()
 			.with_body("foo bar")
 			.with_path("/test")
@@ -267,7 +272,7 @@ mod test {
 			queue: shared::types::Queue::default(),
 			parser: vec![],
 		});
-		let queue = Arc::new(shared::queue::MessageQueue::<String>::new());
+		let queue = Arc::new(shared::queue::MessageQueue::new());
 		let req = TestRequest::new()
 			.with_body("foo bar")
 			.with_path("/test")
@@ -298,7 +303,7 @@ mod test {
 			queue: shared::types::Queue::default(),
 			parser: vec![],
 		});
-		let queue = Arc::new(shared::queue::MessageQueue::<String>::new());
+		let queue = Arc::new(shared::queue::MessageQueue::new());
 		let req = TestRequest::new()
 			.with_body("foo bar")
 			.with_path("/test")
