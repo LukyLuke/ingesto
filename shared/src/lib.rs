@@ -102,7 +102,7 @@ pub fn load_config<T: DeserializeOwned, P: AsRef<Path>>(path: P) -> anyhow::Resu
 ///
 /// ```
 /// let file = shared::secrets_string("file:/LICENSE"); // Returns Ok("MIT License")
-/// let env  = shared::secrets_string("env:/PATH");     // Returns Ok("PATH Variable Content")
+/// let env  = shared::secrets_string("env:PATH");      // Returns Ok("PATH Variable Content")
 /// let val  = shared::secrets_string("any string");    // Returns Ok("any string")
 /// ```
 ///
@@ -110,8 +110,8 @@ pub fn load_config<T: DeserializeOwned, P: AsRef<Path>>(path: P) -> anyhow::Resu
 ///
 /// The first line of the file, the environment value or the requested string as-is
 pub fn secrets_string(val: &str) -> anyhow::Result<String> {
-	if val.starts_with("file:/")
-		&& let Some(file) = val.get(6..)
+	if val.starts_with("file:")
+		&& let Some(file) = val.get(5..)
 	{
 		match fs::read_to_string(file) {
 			Ok(content) if !content.is_empty() => {
@@ -203,11 +203,19 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn test_secrets_string_file() {
-		let res = secrets_string("file:/../LICENSE-MIT");
+	fn test_secrets_string_file1() {
+		let res = secrets_string("file:../Cargo.toml");
 
 		assert!(res.is_ok());
-		assert_eq!(res.unwrap(), "MIT License");
+		assert_eq!(res.unwrap(), "[workspace]");
+	}
+
+	#[test]
+	fn test_secrets_string_file2() {
+		let res = secrets_string("file:Cargo.toml");
+
+		assert!(res.is_ok());
+		assert_eq!(res.unwrap(), "[package]");
 	}
 
 	#[test]
@@ -220,7 +228,7 @@ mod tests {
 
 	#[test]
 	fn test_secrets_string_nok() {
-		let not_a_file = secrets_string("file:/LICENSE-MIT");
+		let not_a_file = secrets_string("file:/Cargo.toml");
 		let only_string = secrets_string("LICENSE");
 
 		assert!(not_a_file.is_ok());
