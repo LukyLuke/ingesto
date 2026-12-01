@@ -633,156 +633,150 @@ impl DbValue {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::String(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Null, |s| Value::String(s.to_string())),
-						)
-						.as_str()
-						.unwrap_or(default.as_ref().map_or("", |s| s))
-						.to_string(),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| Value::String(s.to_string()));
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::String(
+						json_value
+							.as_str()
+							.unwrap_or(default.as_ref().map_or("", |s| s))
+							.to_string(),
+					),
+				)
+			},
 			DbField::Float {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::F64(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Null, |s| Value::String(s.to_string())),
-						)
-						.as_f64()
-						.unwrap_or(
-							default
-								.as_ref()
-								.map_or(0.0, |s| s.parse().unwrap_or_default()),
-						),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| Value::String(s.to_string()));
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::F64(
+						json_value
+							.as_f64()
+							.or_else(|| json_value.as_str().and_then(|s| s.parse().ok()))
+							.unwrap_or(
+								default
+									.as_ref()
+									.map_or(0.0, |s| s.parse().unwrap_or_default()),
+							),
+					),
+				)
+			},
 			DbField::Bool {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::Bool(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Bool(false), |s| serde_json::from_str(s).unwrap_or_default())
-						)
-						.as_bool()
-						.unwrap_or_default(),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| serde_json::from_str(s).unwrap_or_default());
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::Bool(
+						json_value
+							.as_bool()
+							.or_else(|| json_value.as_str().and_then(|s| s.parse().ok()))
+							.unwrap_or_default(),
+					),
+				)
+			},
 			DbField::Int {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::I64(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Null, |s| Value::String(s.to_string())),
-						)
-						.as_i64()
-						.unwrap_or(
-							default
-								.as_ref()
-								.map_or(0, |s| s.parse().unwrap_or_default()),
-						),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| Value::String(s.to_string()));
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::I64(
+						json_value
+							.as_i64()
+							.or_else(|| json_value.as_str().and_then(|s| s.parse().ok()))
+							.unwrap_or(
+								default
+									.as_ref()
+									.map_or(0, |s| s.parse().unwrap_or_default()),
+							),
+					),
+				)
+			},
 			DbField::DateTimeUtc {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::DateTimeUtc({
-					let def = default
-						.as_ref()
-						.map_or(Value::Null, |s| Value::String(s.to_string()));
-					let ds = json
-						.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(&def)
-						.as_str()
-						.unwrap_or_default();
-					match dateparser::parse(ds) {
-						Ok(dt) => dt.to_utc(),
-						Err(_) => chrono::DateTime::<Utc>::MIN_UTC,
-					}
-				}),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| Value::String(s.to_string()));
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::DateTimeUtc({
+						let ds = json_value
+							.as_str()
+							.unwrap_or_default();
+						match dateparser::parse(ds) {
+							Ok(dt) => dt.to_utc(),
+							Err(_) => chrono::DateTime::<Utc>::MIN_UTC,
+						}
+					}),
+				)
+			},
 			DbField::IpAddress {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::IpAddress(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Null, |s| Value::String(s.to_string())),
-						)
-						.as_str()
-						.unwrap_or_default()
-						.parse()
-						.unwrap_or(IpNetwork::V4(
-							Ipv4Network::new(Ipv4Addr::new(127, 0, 0, 1), 32).unwrap(),
-						)),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| Value::String(s.to_string()));
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::IpAddress(
+						json_value
+							.as_str()
+							.unwrap_or_default()
+							.parse()
+							.unwrap_or(IpNetwork::V4(
+								Ipv4Network::new(Ipv4Addr::new(127, 0, 0, 1), 32).unwrap(),
+							)),
+					),
+				)
+			},
 			DbField::Bytes {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::Bytes(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Null, |s| Value::String(s.to_string())),
-						)
-						.as_str()
-						.unwrap_or_default()
-						.as_bytes()
-						.to_vec(),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| Value::String(s.to_string()));
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::Bytes(
+						json_value
+							.as_str()
+							.unwrap_or_default()
+							.as_bytes()
+							.to_vec(),
+					),
+				)
+			},
 			DbField::Json {
 				name,
 				origin,
 				default,
-			} => (
-				String::from(name),
-				Self::Json(
-					json.get(origin.as_ref().unwrap_or(name))
-						.unwrap_or(
-							&default
-								.as_ref()
-								.map_or(Value::Null, |s| serde_json::from_str(s).unwrap_or_default())
-						)
-						.clone(),
-				),
-			),
+			} => {
+				let def = &default.as_ref().map_or(Value::Null, |s| serde_json::from_str(s).unwrap_or_default());
+				let json_value = json.get(origin.as_ref().unwrap_or(name)).unwrap_or(def);
+				(
+					String::from(name),
+					Self::Json(
+						json_value.clone(),
+					),
+				)
+			},
 		}
 	}
 }
@@ -1457,8 +1451,12 @@ mod test {
 
 			"bool_t": true,
 			"bool_f": false,
+			"bool_t_s": "true",
+			"bool_f_s": "false",
 			"int_1": 666,
 			"float_1": 666.66,
+			"int_s": "666",
+			"float_s": "666.66",
 			"str": "string value",
 			"json": { "json":"value" },
 			"bytes": "bytes value",
@@ -1490,6 +1488,28 @@ mod test {
 			let from = &DbField::Bool {
 				name: "name".to_string(),
 				origin: Some("bool_f".to_string()),
+				default: None,
+			};
+			let (field_name, db_value) = DbValue::convert(from, &value);
+			assert_eq!(field_name, "name");
+			assert_eq!(db_value, DbValue::Bool(false));
+		}
+
+		// Valid String-Representation
+		{
+			let from = &DbField::Bool {
+				name: "name".to_string(),
+				origin: Some("bool_t_s".to_string()),
+				default: None,
+			};
+			let (field_name, db_value) = DbValue::convert(from, &value);
+			assert_eq!(field_name, "name");
+			assert_eq!(db_value, DbValue::Bool(true));
+		}
+		{
+			let from = &DbField::Bool {
+				name: "name".to_string(),
+				origin: Some("bool_f_s".to_string()),
 				default: None,
 			};
 			let (field_name, db_value) = DbValue::convert(from, &value);
@@ -1553,6 +1573,28 @@ mod test {
 			let from = &DbField::Float {
 				name: "name".to_string(),
 				origin: Some("float_1".to_string()),
+				default: None,
+			};
+			let (field_name, db_value) = DbValue::convert(from, &value);
+			assert_eq!(field_name, "name");
+			assert_eq!(db_value, DbValue::F64(666.66));
+		}
+
+		// Valid String-Representation
+		{
+			let from = &DbField::Int {
+				name: "name".to_string(),
+				origin: Some("int_s".to_string()),
+				default: None,
+			};
+			let (field_name, db_value) = DbValue::convert(from, &value);
+			assert_eq!(field_name, "name");
+			assert_eq!(db_value, DbValue::I64(666));
+		}
+		{
+			let from = &DbField::Float {
+				name: "name".to_string(),
+				origin: Some("float_s".to_string()),
 				default: None,
 			};
 			let (field_name, db_value) = DbValue::convert(from, &value);
