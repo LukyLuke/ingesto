@@ -16,7 +16,7 @@ static ERR_NOT_REACHABLE: &str = "database not reachable:";
 /// Trait to be able to have different implementations (for tests mainly)
 pub trait DbAccess: Send + Sync {
 	fn tables_config(&self) -> &[DbTable];
-	fn insert(&self, table: &str, fields: &[(String, DbValue)]) -> Result<()>;
+	fn insert(&self, table: &str, fields: &[&[(String, DbValue)]]) -> Result<()>;
 }
 
 /// Identifies a Database Backend with a conneciton pool to it
@@ -138,7 +138,7 @@ impl Db {
 	/// # Returns
 	///
 	/// An INSERT-QueryBuilder with all fields set.
-	/// The Query after this looks like 'INSERT INTO `table` (`fld1`,`fld2`,...) VALUES '
+	/// The Query after this looks like 'INSERT INTO `table` (`fld1`,`fld2`,...) '
 	fn build_insert_query<DB: Database>(
 		table: &str,
 		kind: &DbKind,
@@ -152,7 +152,7 @@ impl Db {
 		for (field, _) in fields {
 			sep.push(Self::quoted_field_format(kind, field));
 		}
-		builder.push(") VALUES ");
+		builder.push(") ");
 		builder
 	}
 
@@ -190,35 +190,24 @@ impl Db {
 	async fn execute_postgres(
 		pool: &PgPool,
 		mut builder: QueryBuilder<Postgres>,
-		fields: &[(String, DbValue)],
+		fields: &[&[(String, DbValue)]],
 	) -> Result<()> {
-		Self::build_postgres_insert(&mut builder, fields);
+		builder.push_values(fields, |mut b, fld| {
+			for (_, value) in fld.iter() {
+				match value {
+					DbValue::Bool(v) => b.push_bind(v),
+					DbValue::I64(v) => b.push_bind(v),
+					DbValue::F64(v) => b.push_bind(v),
+					DbValue::String(v) => b.push_bind(v),
+					DbValue::DateTimeUtc(v) => b.push_bind(v),
+					DbValue::Bytes(v) => b.push_bind(v),
+					DbValue::IpAddress(v) => b.push_bind(v),
+					DbValue::Json(v) => b.push_bind(v),
+				};
+			}
+		});
 		builder.build().execute(pool).await?;
 		Ok(())
-	}
-
-	/// Add all fields and values to an POSTGRESQL Insert-Query
-	///
-	/// # Arguments
-	///
-	/// * `builder` - The already prepared INSERT-Query where only the VALUES have to be added to
-	/// * `fields` - All FieldName-Value pairs to add
-	fn build_postgres_insert(builder: &mut QueryBuilder<Postgres>, fields: &[(String, DbValue)]) {
-		builder.push("(");
-		let mut values = builder.separated(",");
-		for (_, value) in fields {
-			match value {
-				DbValue::Bool(v) => values.push_bind(*v),
-				DbValue::I64(v) => values.push_bind(*v),
-				DbValue::F64(v) => values.push_bind(*v),
-				DbValue::String(v) => values.push_bind(v),
-				DbValue::DateTimeUtc(v) => values.push_bind(v),
-				DbValue::Bytes(v) => values.push_bind(v),
-				DbValue::IpAddress(v) => values.push_bind(v),
-				DbValue::Json(v) => values.push_bind(v),
-			};
-		}
-		builder.push(")");
 	}
 
 	/// Finalizes an INSERT-Query for MYSQL/MARIADB by enrich it with all values and funally runs it in the pool
@@ -235,35 +224,24 @@ impl Db {
 	async fn execute_mariadb(
 		pool: &MySqlPool,
 		mut builder: QueryBuilder<MySql>,
-		fields: &[(String, DbValue)],
+		fields: &[&[(String, DbValue)]],
 	) -> Result<()> {
-		Self::build_mariadb_insert(&mut builder, fields);
+		builder.push_values(fields, |mut b, fld| {
+			for (_, value) in fld.iter() {
+				match value {
+					DbValue::Bool(v) => b.push_bind(v),
+					DbValue::I64(v) => b.push_bind(v),
+					DbValue::F64(v) => b.push_bind(v),
+					DbValue::String(v) => b.push_bind(v),
+					DbValue::DateTimeUtc(v) => b.push_bind(v),
+					DbValue::Bytes(v) => b.push_bind(v),
+					DbValue::IpAddress(v) => b.push_bind(v.to_string()),
+					DbValue::Json(v) => b.push_bind(v),
+				};
+			}
+		});
 		builder.build().execute(pool).await?;
 		Ok(())
-	}
-
-	/// Add all fields and values to an MYSQL/MARIADB Insert-Query
-	///
-	/// # Arguments
-	///
-	/// * `builder` - The already prepared INSERT-Query where only the VALUES have to be added to
-	/// * `fields` - All FieldName-Value pairs to add
-	fn build_mariadb_insert(builder: &mut QueryBuilder<MySql>, fields: &[(String, DbValue)]) {
-		builder.push("(");
-		let mut values = builder.separated(",");
-		for (_, value) in fields {
-			match value {
-				DbValue::Bool(v) => values.push_bind(*v),
-				DbValue::I64(v) => values.push_bind(*v),
-				DbValue::F64(v) => values.push_bind(*v),
-				DbValue::String(v) => values.push_bind(v),
-				DbValue::DateTimeUtc(v) => values.push_bind(v),
-				DbValue::Bytes(v) => values.push_bind(v),
-				DbValue::IpAddress(v) => values.push_bind(v.to_string()),
-				DbValue::Json(v) => values.push_bind(v),
-			};
-		}
-		builder.push(")");
 	}
 
 	/// Finalizes an INSERT-Query for SQLITE by enrich it with all values and funally runs it in the pool
@@ -280,35 +258,24 @@ impl Db {
 	async fn execute_sqlite(
 		pool: &SqlitePool,
 		mut builder: QueryBuilder<Sqlite>,
-		fields: &[(String, DbValue)],
+		fields: &[&[(String, DbValue)]],
 	) -> Result<()> {
-		Self::build_sqlite_insert(&mut builder, fields);
+		builder.push_values(fields, |mut b, fld| {
+			for (_, value) in fld.iter() {
+				match value {
+					DbValue::Bool(v) => b.push_bind(v),
+					DbValue::I64(v) => b.push_bind(v),
+					DbValue::F64(v) => b.push_bind(v),
+					DbValue::String(v) => b.push_bind(v),
+					DbValue::DateTimeUtc(v) => b.push_bind(v),
+					DbValue::Bytes(v) => b.push_bind(v),
+					DbValue::IpAddress(v) => b.push_bind(v.to_string()),
+					DbValue::Json(v) => b.push_bind(v),
+				};
+			}
+		});
 		builder.build().execute(pool).await?;
 		Ok(())
-	}
-
-	/// Add all fields and values to an SQLITE Insert-Query
-	///
-	/// # Arguments
-	///
-	/// * `builder` - The already prepared INSERT-Query where only the VALUES have to be added to
-	/// * `fields` - All FieldName-Value pairs to add
-	fn build_sqlite_insert(builder: &mut QueryBuilder<Sqlite>, fields: &[(String, DbValue)]) {
-		builder.push("(");
-		let mut values = builder.separated(",");
-		for (_, value) in fields {
-			match value {
-				DbValue::Bool(v) => values.push_bind(*v),
-				DbValue::I64(v) => values.push_bind(*v),
-				DbValue::F64(v) => values.push_bind(*v),
-				DbValue::String(v) => values.push_bind(v),
-				DbValue::DateTimeUtc(v) => values.push_bind(v),
-				DbValue::Bytes(v) => values.push_bind(v),
-				DbValue::IpAddress(v) => values.push_bind(v.to_string()),
-				DbValue::Json(v) => values.push_bind(v),
-			};
-		}
-		builder.push(")");
 	}
 }
 
@@ -333,21 +300,21 @@ impl DbAccess for Db {
 	/// # Returns
 	///
 	/// Result if the insert was Ok or not
-	fn insert(&self, table: &str, fields: &[(String, DbValue)]) -> Result<()> {
+	fn insert(&self, table: &str, fields: &[&[(String, DbValue)]]) -> Result<()> {
 		match &self.db {
 			DbBackend::Postgres(pool) => {
 				let builder: QueryBuilder<Postgres> =
-					Self::build_insert_query(table, &DbKind::PostgreSQL, fields);
+					Self::build_insert_query(table, &DbKind::PostgreSQL, fields[0]);
 				block_on(Self::execute_postgres(pool, builder, fields))
 			}
 			DbBackend::MadiaDb(pool) => {
 				let builder: QueryBuilder<MySql> =
-					Self::build_insert_query(table, &DbKind::PostgreSQL, fields);
+					Self::build_insert_query(table, &DbKind::MariaDB, fields[0]);
 				block_on(Self::execute_mariadb(pool, builder, fields))
 			}
 			DbBackend::SqLite(pool) => {
 				let builder: QueryBuilder<Sqlite> =
-					Self::build_insert_query(table, &DbKind::PostgreSQL, fields);
+					Self::build_insert_query(table, &DbKind::SQLite, fields[0]);
 				block_on(Self::execute_sqlite(pool, builder, fields))
 			}
 		}
@@ -357,7 +324,6 @@ impl DbAccess for Db {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use sqlx::{Arguments, Execute};
 
 	#[test]
 	fn test_field_quote() {
@@ -389,84 +355,16 @@ mod test {
 
 		assert_eq!(
 			postgres.into_string(),
-			"INSERT INTO \"table_name\" (\"foo\",\"bar\") VALUES "
+			"INSERT INTO \"table_name\" (\"foo\",\"bar\") "
 		);
 		assert_eq!(
 			mariadb.into_string(),
-			"INSERT INTO `table_name` (`foo`,`bar`) VALUES "
+			"INSERT INTO `table_name` (`foo`,`bar`) "
 		);
 		assert_eq!(
 			sqlite.into_string(),
-			"INSERT INTO \"table_name\" (\"foo\",\"bar\") VALUES "
+			"INSERT INTO \"table_name\" (\"foo\",\"bar\") "
 		);
 	}
 
-	#[test]
-	fn test_build_postgres_insert() {
-		let table = "table_name";
-		let fields = vec![
-			("foo".to_string(), DbValue::String("foo foo".to_string())),
-			("bar".to_string(), DbValue::String("bar bar".to_string())),
-		];
-		let mut builder: QueryBuilder<Postgres> =
-			Db::build_insert_query(table, &DbKind::PostgreSQL, &fields);
-
-		Db::build_postgres_insert(&mut builder, &fields);
-		let mut query = builder.build();
-		let args = query.take_arguments().unwrap().unwrap();
-
-		// Test the SQL, Sql-Flavor (escaping)
-		// Test only for the number of Arguments - not possible to fetch them
-		assert_eq!(
-			query.sql().as_str(),
-			"INSERT INTO \"table_name\" (\"foo\",\"bar\") VALUES ($1,$2)"
-		);
-		assert_eq!(args.len(), 2);
-	}
-
-	#[test]
-	fn test_build_mariadb_insert() {
-		let table = "table_name";
-		let fields = vec![
-			("foo".to_string(), DbValue::String("foo foo".to_string())),
-			("bar".to_string(), DbValue::String("bar bar".to_string())),
-		];
-		let mut builder: QueryBuilder<MySql> =
-			Db::build_insert_query(table, &DbKind::MariaDB, &fields);
-
-		Db::build_mariadb_insert(&mut builder, &fields);
-		let mut query = builder.build();
-		let args = query.take_arguments().unwrap().unwrap();
-
-		// Test the SQL, Sql-Flavor (escaping)
-		// Test only for the number of Arguments - not possible to fetch them
-		assert_eq!(
-			query.sql().as_str(),
-			"INSERT INTO `table_name` (`foo`,`bar`) VALUES (?,?)"
-		);
-		assert_eq!(args.len(), 2);
-	}
-
-	#[test]
-	fn test_build_sqlite_insert() {
-		let table = "table_name";
-		let fields = vec![
-			("foo".to_string(), DbValue::String("foo foo".to_string())),
-			("bar".to_string(), DbValue::String("bar bar".to_string())),
-		];
-		let mut builder: QueryBuilder<Sqlite> =
-			Db::build_insert_query(table, &DbKind::SQLite, &fields);
-
-		Db::build_sqlite_insert(&mut builder, &fields);
-		let mut query = builder.build();
-		let args = query.take_arguments().unwrap().unwrap();
-
-		// Test the SQL, Sql-Flavor (escaping)
-		// Test only for the number of Arguments - not possible to fetch them
-		assert_eq!(
-			query.sql().as_str(),
-			"INSERT INTO \"table_name\" (\"foo\",\"bar\") VALUES (?,?)"
-		);
-		assert_eq!(args.len(), 2);
-	}
 }

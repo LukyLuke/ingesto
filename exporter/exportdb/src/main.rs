@@ -109,7 +109,8 @@ fn process_queue<DB: db::DbAccess + 'static>(
 		if let Ok(table) = find_matching_table_config(db.tables_config(), &msg.message) {
 			let json: serde_json::Value = serde_json::from_str(&msg.message).unwrap_or_default();
 			let fields = DbValue::from(&table.fields, &json);
-			if let Err(err) = db.insert(&table.name, &fields) {
+			let insert = vec![fields.iter().as_slice()];
+			if let Err(err) = db.insert(&table.name, &insert) {
 				debug!("failed to process: {:?}", msg.message);
 				debug!("error: {:?}", &err);
 				errors.push(err);
@@ -213,15 +214,15 @@ mod test {
 			&self.tables
 		}
 
-		fn insert(&self, _table: &str, fields: &[(String, DbValue)]) -> anyhow::Result<()> {
-			let diff: Vec<_> = fields
-				.into_iter()
+		fn insert(&self, _table: &str, fields: &[&[(String, DbValue)]]) -> anyhow::Result<()> {
+			let diff: Vec<_> = fields[0]
+				.iter()
 				.filter(|item| !self.expected.contains(item))
 				.collect();
 			if diff.is_empty() {
 				Ok(())
 			} else {
-				assert_eq!(fields, self.expected);
+				assert_eq!(fields[0], self.expected);
 				Err(anyhow!("inserted fields are different to expected"))
 			}
 		}
