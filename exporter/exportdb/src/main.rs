@@ -105,19 +105,30 @@ fn process_queue<DB: db::DbAccess + 'static>(
 	let msgs = queue.pull_num(bulk_messages.into());
 	info!(message="processing messages", queue=queue.size(), batch=%msgs.len());
 
+	let mut insert: HashMap<String, Vec<Vec<(String, DbValue)>>> = HashMap::new();
 	for msg in msgs {
 		if let Ok(table) = find_matching_table_config(db.tables_config(), &msg.message) {
 			let json: serde_json::Value = serde_json::from_str(&msg.message).unwrap_or_default();
 			let fields = DbValue::from(&table.fields, &json);
-			let insert = vec![fields.iter().as_slice()];
-			if let Err(err) = db.insert(&table.name, &insert) {
-				debug!("failed to process: {:?}", msg.message);
-				debug!("error: {:?}", &err);
-				errors.push(err);
+			if let Some(ins) = insert.get_mut(&table.name) {
+				ins.push(fields);
+			} else {
+				insert.insert(table.name, vec![fields]);
 			}
 		} else {
 			debug!("table configuration missing for: {:?}", &msg.message);
 			errors.push(anyhow!("no suitable table configuration found"));
+		}
+	}
+	for (table, flds) in insert {
+		let fld_slices = flds
+			.iter()
+			.map(|f| f.as_slice())
+			.collect::<Vec<&[(String, DbValue)]>>();
+		if let Err(err) = db.insert(&table, &fld_slices) {
+			debug!("failed to process {:?}: {:?}", table, fld_slices);
+			debug!("error: {:?}", &err);
+			errors.push(err);
 		}
 	}
 	if errors.is_empty() {
