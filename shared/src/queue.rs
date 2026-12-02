@@ -60,38 +60,50 @@ impl MessageQueue {
 	pub fn push(&self, val: QueueMessage) {
 		let s = val.clone();
 		if !s.message.is_empty() {
-			let mut guard = self.m.lock().unwrap();
-			guard.push_back(val);
-			self.cv.notify_one();
+			if let Ok(mut guard) = self.m.lock() {
+				guard.push_back(val);
+				self.cv.notify_one();
+			}
 		}
 	}
 
 	pub fn push_front(&self, val: QueueMessage) {
-		let mut guard = self.m.lock().unwrap();
-		guard.push_front(val);
-		self.cv.notify_one();
+		if let Ok(mut guard) = self.m.lock() {
+			guard.push_front(val);
+			self.cv.notify_one();
+		}
+	}
+
+	pub fn wait_for_message(&self, timeout: Duration) {
+		self.cv
+			.wait_timeout_while(self.m.lock().unwrap(), timeout, |queue| queue.is_empty())
+			.ok();
 	}
 
 	pub fn pull(&self, timeout: Duration) -> Option<QueueMessage> {
-		let (mut guard, _res) = self
+		self.wait_for_message(timeout);
+		if let Ok(mut guard) = self
 			.cv
-			.wait_timeout_while(self.m.lock().unwrap(), timeout, |queue| queue.is_empty())
-			.unwrap();
-		guard.pop_front()
+			.wait_while(self.m.lock().unwrap(), |queue| queue.is_empty())
+		{
+			guard.pop_front()
+		} else {
+			None
+		}
 	}
 
 	pub fn pull_num(&self, num: usize) -> Vec<QueueMessage> {
-		let mut guard = self
+		let mut values: Vec<QueueMessage> = Vec::new();
+		if let Ok(mut guard) = self
 			.cv
 			.wait_while(self.m.lock().unwrap(), |queue| queue.is_empty())
-			.unwrap();
-
-		let max = if num == 0 { guard.len() } else { num };
-		let mut values: Vec<QueueMessage> = Vec::new();
-		while let Some(val) = guard.pop_front() {
-			values.push(val);
-			if values.len() >= max {
-				break;
+		{
+			let max = if num == 0 { guard.len() } else { num };
+			while let Some(val) = guard.pop_front() {
+				values.push(val);
+				if values.len() >= max {
+					break;
+				}
 			}
 		}
 		values
@@ -102,7 +114,10 @@ impl MessageQueue {
 	}
 
 	pub fn size(&self) -> usize {
-		let guard = self.m.lock().unwrap();
-		guard.len()
+		if let Ok(guard) = self.m.lock() {
+			guard.len()
+		} else {
+			0
+		}
 	}
 }

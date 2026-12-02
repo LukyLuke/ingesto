@@ -82,7 +82,7 @@ fn start_exporter(conf: Arc<types::DbConf>, queue: Arc<MessageQueue>) {
 ///
 /// * `queue` - The queue to read a message from
 /// * `max_time` - Number of seconds to wait for a message in the queue
-/// * `_max_messages` - not used yet
+/// * `bulk_messages` - not used yet
 /// * `db` - The Database-implementation
 ///
 /// # Returns
@@ -91,28 +91,42 @@ fn start_exporter(conf: Arc<types::DbConf>, queue: Arc<MessageQueue>) {
 fn process_queue<DB: db::DbAccess + 'static>(
 	queue: Arc<MessageQueue>,
 	max_time: Duration,
-	_max_messages: u16,
+	bulk_messages: u16,
 	db: Arc<DB>,
 ) -> Result<()> {
-	let msg = match queue.pull(max_time) {
-		Some(m) => m.message,
-		None => {
-			info!(message="queue empty", waited=%max_time.as_secs_f32());
-			return Ok(());
-		}
-	};
-	debug!(message="processing message", msg=%msg);
+	// Wait until there is at least one message in the queue but at least `max_time`
+	queue.wait_for_message(max_time);
+	if queue.size() == 0 {
+		info!(message="queue empty", waited=%max_time.as_secs_f32());
+		return Ok(());
+	}
 
-	match find_matching_table_config(db.tables_config(), &msg) {
-		Ok(table) => {
-			let json: serde_json::Value = serde_json::from_str(&msg).unwrap_or_default();
+	let mut errors = vec![];
+	let msgs = queue.pull_num(bulk_messages.into());
+	info!(message="processing messages", queue=queue.size(), batch=%msgs.len());
+
+	for msg in msgs {
+		if let Ok(table) = find_matching_table_config(db.tables_config(), &msg.message) {
+			let json: serde_json::Value = serde_json::from_str(&msg.message).unwrap_or_default();
 			let fields = DbValue::from(&table.fields, &json);
-			match db.insert(&table.name, &fields) {
-				Ok(_) => Ok(()),
-				Err(e) => Err(anyhow!("{:?} ; fields: {:?}", e, fields)),
+			if let Err(err) = db.insert(&table.name, &fields) {
+				debug!("failed to process: {:?}", msg.message);
+				debug!("error: {:?}", &err);
+				errors.push(err);
 			}
+		} else {
+			debug!("table configuration missing for: {:?}", &msg.message);
+			errors.push(anyhow!("no matching table configuration found"));
 		}
-		Err(e) => Err(e),
+	}
+	if errors.is_empty() {
+		Ok(())
+	} else {
+		Err(anyhow!(
+			"errors while processing messages (num errors: {}): {:?}",
+			errors.len(),
+			errors.iter().map(|e| e.root_cause().to_string())
+		))
 	}
 }
 

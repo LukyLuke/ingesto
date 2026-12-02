@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shared::types::{ConfStruct, ConfType, leak_str};
+use shared::types::{leak_str, ConfStruct, ConfType};
 use shared::types::{DbField, OtelReceiver, Queue};
 
 // Default-Wrapper Functions for Serde::Deserialize
