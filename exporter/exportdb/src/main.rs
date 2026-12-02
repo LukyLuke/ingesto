@@ -116,7 +116,7 @@ fn process_queue<DB: db::DbAccess + 'static>(
 			}
 		} else {
 			debug!("table configuration missing for: {:?}", &msg.message);
-			errors.push(anyhow!("no matching table configuration found"));
+			errors.push(anyhow!("no suitable table configuration found"));
 		}
 	}
 	if errors.is_empty() {
@@ -125,7 +125,11 @@ fn process_queue<DB: db::DbAccess + 'static>(
 		Err(anyhow!(
 			"errors while processing messages (num errors: {}): {:?}",
 			errors.len(),
-			errors.iter().map(|e| e.root_cause().to_string())
+			errors
+				.iter()
+				.map(|err| err.root_cause().to_string())
+				.reduce(|acc, err| acc + "; " + &err)
+				.unwrap_or_default()
 		))
 	}
 }
@@ -331,9 +335,9 @@ mod test {
 		]));
 
 		let res = process_queue(queue, Duration::from_millis(1), 0, testdb);
-		assert_eq!(
-			res.unwrap_err().to_string(),
-			"no suitable table configuration found"
-		);
+		assert!(res
+			.unwrap_err()
+			.to_string()
+			.contains("no suitable table configuration found"));
 	}
 }
