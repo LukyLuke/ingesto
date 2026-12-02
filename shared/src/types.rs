@@ -720,7 +720,7 @@ impl DbValue {
 							.unwrap_or_default();
 						match dateparser::parse(ds) {
 							Ok(dt) => dt.to_utc(),
-							Err(_) => chrono::DateTime::<Utc>::MIN_UTC,
+							Err(_) => chrono::DateTime::parse_from_rfc3339("1000-01-01T00:00:00+00:00").unwrap_or(chrono::DateTime::from_timestamp_secs(0).unwrap().into()).to_utc(),
 						}
 					}),
 				)
@@ -1829,7 +1829,11 @@ mod test {
 			assert_eq!(field_name, "name");
 			assert_eq!(
 				db_value,
-				DbValue::DateTimeUtc(chrono::DateTime::<Utc>::MIN_UTC)
+				DbValue::DateTimeUtc(
+					dateparser::parse("1000-01-01T00:00:00Z")
+					.unwrap()
+					.to_utc()
+				)
 			);
 		}
 
@@ -1844,7 +1848,11 @@ mod test {
 			assert_eq!(field_name, "name");
 			assert_eq!(
 				db_value,
-				DbValue::DateTimeUtc(chrono::DateTime::<Utc>::MIN_UTC)
+				DbValue::DateTimeUtc(
+					dateparser::parse("1000-01-01T00:00:00Z")
+					.unwrap()
+					.to_utc()
+				)
 			);
 		}
 
